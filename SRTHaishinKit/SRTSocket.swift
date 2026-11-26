@@ -165,7 +165,18 @@ final class SRTSocket {
         guard socket != SRT_INVALID_SOCK else {
             return SRT_ERROR
         }
-        return srt_bstats(socket, &perf, 1)
+        // The bundled libsrt binary writes a larger CBytePerfMon (496 bytes) than the struct Swift imports from
+        // the bundled headers (432 bytes). Writing straight into `perf` overflowed into the next stored
+        // properties and crashed the status loop. Read into a large scratch buffer and copy the known part.
+        let size = max(MemoryLayout<CBytePerfMon>.size * 2, 2048)
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: max(16, MemoryLayout<CBytePerfMon>.alignment))
+        defer { buffer.deallocate() }
+        buffer.initializeMemory(as: UInt8.self, repeating: 0, count: size)
+        let result = srt_bstats(socket, buffer.assumingMemoryBound(to: CBytePerfMon.self), 1)
+        if result != SRT_ERROR {
+            perf = buffer.load(as: CBytePerfMon.self)
+        }
+        return result
     }
 
     private func accept() {

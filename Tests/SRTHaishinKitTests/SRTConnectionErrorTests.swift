@@ -61,3 +61,27 @@ final class SRTLoopbackTests: XCTestCase {
         listener.close()
     }
 }
+
+final class SRTStatsTests: XCTestCase {
+    /// Regression: reading stats used to overflow `perf` and crash the socket loop (EXC_BAD_ACCESS at 0x50).
+    func testReadingStatsWhileTheConnectionBreaksDoesNotCrash() {
+        for round in 0..<5 {
+            let port = 19_300 + round
+            let listener = SRTConnection()
+            listener.open(URL(string: "srt://0.0.0.0:\(port)?latency=120"), mode: .listener)
+            let caller = SRTConnection()
+            caller.open(URL(string: "srt://127.0.0.1:\(port)?latency=120&peeridletimeo=800"))
+            XCTAssertTrue(caller.connected, "round \(round)")
+            DispatchQueue.global().async {
+                Thread.sleep(forTimeInterval: 0.3)
+                listener.close()
+            }
+            let stop = Date().addingTimeInterval(1.5)
+            while Date() < stop {
+                _ = caller.performanceData
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            caller.close()
+        }
+    }
+}
