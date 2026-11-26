@@ -98,6 +98,10 @@ public class SRTConnection: NSObject {
 extension SRTConnection: SRTSocketDelegate {
     // MARK: SRTSocketDelegate
     func socket(_ socket: SRTSocket, status: SRT_SOCKSTATUS) {
+        // Ignore late events from a socket this connection already replaced (close() then open()).
+        guard socket === self.socket || clients.contains(where: { $0 === socket }) else {
+            return
+        }
         connected = socket.status == SRTS_CONNECTED
         if status == SRTS_BROKEN {
             lastError = "SRT connection lost"

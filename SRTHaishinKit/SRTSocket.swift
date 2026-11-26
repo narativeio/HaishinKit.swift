@@ -144,6 +144,9 @@ final class SRTSocket {
     }
 
     func close() {
+        // Stop the status loop first: otherwise it keeps polling the closed socket and reports
+        // SRTS_NONEXIST to the delegate, possibly after a new socket of the same connection connected.
+        stopRunning()
         guard socket != SRT_INVALID_SOCK else {
             return
         }
