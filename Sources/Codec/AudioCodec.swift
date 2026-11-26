@@ -42,6 +42,7 @@ public class AudioCodec {
             guard var inSourceFormat, inSourceFormat != oldValue else {
                 return
             }
+            lastSourceFormat = inSourceFormat
             inputBuffers.removeAll()
             outputBuffers.removeAll()
             audioConverter = makeAudioConverter(&inSourceFormat)
@@ -52,6 +53,9 @@ public class AudioCodec {
             }
         }
     }
+    /// Last known input format. stopRunning() clears inSourceFormat, and the microphone only reports its format
+    /// once: without this, audio was never encoded again after a stop/start (reconnection, pause/resume).
+    private var lastSourceFormat: AudioStreamBasicDescription?
     private var cursor: Int = 0
     private var inputBuffers: [AVAudioBuffer] = []
     private var outputBuffers: [AVAudioBuffer] = []
@@ -184,6 +188,9 @@ extension AudioCodec: Running {
         lockQueue.async {
             guard !self.isRunning.value else {
                 return
+            }
+            if self.inSourceFormat == nil, let lastSourceFormat = self.lastSourceFormat {
+                self.inSourceFormat = lastSourceFormat
             }
             if let audioConverter = self.audioConverter {
                 self.delegate?.audioCodec(self, didOutput: audioConverter.outputFormat)
