@@ -39,11 +39,14 @@ public class SRTStream: NetStream {
                 return
             }
 
+            // .publish / .play are the active states: the former nested `readyState = .publishing` (and
+            // `.playing`) inside this didSet never took effect, so the stream stayed in .publish and the
+            // TS writer output was dropped (0 bytes sent while "connected"). Both spellings count as active.
             switch oldValue {
-            case .publishing:
+            case .publish, .publishing:
                 writer.stopRunning()
                 mixer.stopEncoding()
-            case .playing:
+            case .play, .playing:
                 mixer.stopDecoding()
             default:
                 break
@@ -54,12 +57,10 @@ public class SRTStream: NetStream {
                 connection?.socket?.doInput()
                 mixer.isPaused = false
                 mixer.startDecoding()
-                readyState = .playing
             case .publish:
                 mixer.startEncoding(writer)
                 mixer.startRunning()
                 writer.startRunning()
-                readyState = .publishing
             default:
                 break
             }
@@ -188,7 +189,7 @@ public class SRTStream: NetStream {
 extension SRTStream: TSWriterDelegate {
     // MARK: TSWriterDelegate
     public func writer(_ writer: TSWriter, didOutput data: Data) {
-        guard readyState == .publishing else {
+        guard readyState == .publish || readyState == .publishing else {
             return
         }
         connection?.socket?.doOutput(data: data)
@@ -198,7 +199,7 @@ extension SRTStream: TSWriterDelegate {
 extension SRTStream: TSReaderDelegate {
     // MARK: TSReaderDelegate
     public func reader(_ reader: TSReader, id: UInt16, didRead formatDescription: CMFormatDescription) {
-        guard readyState == .playing else {
+        guard readyState == .play || readyState == .playing else {
             return
         }
         switch CMFormatDescriptionGetMediaType(formatDescription) {
@@ -210,7 +211,7 @@ extension SRTStream: TSReaderDelegate {
     }
 
     public func reader(_ reader: TSReader, id: UInt16, didRead sampleBuffer: CMSampleBuffer) {
-        guard readyState == .playing else {
+        guard readyState == .play || readyState == .playing else {
             return
         }
         mixer.appendSampleBuffer(sampleBuffer)
