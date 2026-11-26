@@ -18,7 +18,7 @@ final class SRTSocket {
     weak var delegate: (any SRTSocketDelegate)?
     private(set) var mode: SRTMode = .caller
     private(set) var perf: CBytePerfMon = .init()
-    private(set) var isRunning: Atomic<Bool> = .init(false)
+    private(set) var isRunning: HaishinKit.Atomic<Bool> = HaishinKit.Atomic(false)
     private(set) var socket: SRTSOCKET = SRT_INVALID_SOCK
     private(set) var status: SRT_SOCKSTATUS = SRTS_INIT {
         didSet {
@@ -52,6 +52,8 @@ final class SRTSocket {
             delegate?.socket(self, status: status)
         }
     }
+    /// Options libsrt refused during the last configure() call (e.g. a passphrase that is not 10 to 79 characters).
+    private(set) var configureFailures: [String] = []
     private var windowSizeC: Int32 = 1024 * 4
     private var outgoingBuffer: [Data] = .init()
     private lazy var incomingBuffer: Data = .init(count: Int(windowSizeC))
@@ -69,7 +71,7 @@ final class SRTSocket {
         if incomingBuffer.count < windowSizeC {
             incomingBuffer = .init(count: Int(windowSizeC))
         }
-        startRunning()
+        startRunning(name: nil)
     }
 
     func open(_ addr: sockaddr_in, mode: SRTMode, options: [SRTSocketOption: Any] = SRTSocket.defaultOptions) throws {
@@ -111,7 +113,7 @@ final class SRTSocket {
                 throw makeSocketError()
             }
         }
-        startRunning()
+        startRunning(name: nil)
     }
 
     func doOutput(data: Data) {
@@ -148,6 +150,7 @@ final class SRTSocket {
 
     func configure(_ binding: SRTSocketOption.Binding) -> Bool {
         let failures = SRTSocketOption.configure(socket, binding: binding, options: options)
+        configureFailures = failures
         guard failures.isEmpty else {
             logger.error(failures)
             return false
@@ -172,7 +175,16 @@ final class SRTSocket {
     }
 
     private func makeSocketError() -> SRTError {
-        let error_message = String(cString: srt_getlasterror_str())
+        var error_message = String(cString: srt_getlasterror_str())
+        if !configureFailures.isEmpty {
+            error_message = "Invalid SRT option(s): \(configureFailures.joined(separator: ", ")). " + error_message
+        }
+        if socket != SRT_INVALID_SOCK {
+            let reason = srt_getrejectreason(socket)
+            if reason != SRT_REJ_UNKNOWN {
+                error_message += " (\(String(cString: srt_rejectreason_str(reason))))"
+            }
+        }
         logger.error(error_message)
         return SRTError.illegalState(message: error_message)
     }
@@ -200,7 +212,7 @@ final class SRTSocket {
 
 extension SRTSocket: Running {
     // MARK: Running
-    func startRunning() {
+    func startRunning(name: String?) {
         guard !isRunning.value else {
             return
         }

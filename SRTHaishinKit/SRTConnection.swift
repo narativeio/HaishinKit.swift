@@ -9,6 +9,9 @@ public class SRTConnection: NSObject {
     public private(set) var uri: URL?
     /// This instance connect to server(true) or not(false)
     @objc public private(set) dynamic var connected = false
+    /// Why the last open() failed or why the connection broke (libsrt's own text), nil while everything is fine.
+    /// Updated on a background queue: dispatch to the main queue before showing it.
+    @objc public private(set) dynamic var lastError: String?
 
     var socket: SRTSocket? {
         didSet {
@@ -23,7 +26,9 @@ public class SRTConnection: NSObject {
         guard let socket else {
             return .zero
         }
-        _ = socket.bstats()
+        guard socket.status == SRTS_CONNECTED, socket.bstats() != SRT_ERROR else {
+            return .zero
+        }
         return SRTPerformanceData(mon: socket.perf)
     }
 
@@ -39,15 +44,28 @@ public class SRTConnection: NSObject {
     }
 
     /// Open a two-way connection to an application on SRT Server.
+    /// In caller mode this call blocks until the server answers or the connection times out:
+    /// call it off the main thread. On failure `lastError` holds the reason.
     public func open(_ uri: URL?, mode: SRTMode = .caller) {
-        guard let uri = uri, let scheme = uri.scheme, let host = uri.host, let port = uri.port, scheme == "srt" else {
+        lastError = nil
+        guard let uri = uri, let scheme = uri.scheme, let host = uri.host, let port = uri.port, scheme.lowercased() == "srt" else {
+            lastError = "Invalid SRT address (expected srt://host:port): \(uri?.absoluteString ?? "none")"
             return
         }
         self.uri = uri
         let options = SRTSocketOption.from(uri: uri)
-        let addr = sockaddr_in(mode.host(host), port: UInt16(port))
-        socket = .init()
-        ((try? socket?.open(addr, mode: mode, options: options)) as ()??)
+        guard let addr = sockaddr_in(mode.host(host), port: UInt16(port)) else {
+            lastError = "Unable to resolve SRT host: \(host)"
+            return
+        }
+        let socket = SRTSocket()
+        self.socket = socket
+        do {
+            try socket.open(addr, mode: mode, options: options)
+        } catch {
+            lastError = (error as? SRTError)?.message ?? String(describing: error)
+            socket.close()
+        }
     }
 
     /// Closes the connection from the server.
@@ -62,7 +80,7 @@ public class SRTConnection: NSObject {
         clients.removeAll()
     }
 
-    private func sockaddr_in(_ host: String, port: UInt16) -> sockaddr_in {
+    private func sockaddr_in(_ host: String, port: UInt16) -> sockaddr_in? {
         var addr: sockaddr_in = .init()
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = CFSwapInt16BigToHost(UInt16(port))
@@ -70,7 +88,7 @@ public class SRTConnection: NSObject {
             return addr
         }
         guard let hostent = gethostbyname(host), hostent.pointee.h_addrtype == AF_INET else {
-            return addr
+            return nil
         }
         addr.sin_addr = UnsafeRawPointer(hostent.pointee.h_addr_list[0]!).assumingMemoryBound(to: in_addr.self).pointee
         return addr
@@ -81,6 +99,9 @@ extension SRTConnection: SRTSocketDelegate {
     // MARK: SRTSocketDelegate
     func socket(_ socket: SRTSocket, status: SRT_SOCKSTATUS) {
         connected = socket.status == SRTS_CONNECTED
+        if status == SRTS_BROKEN {
+            lastError = "SRT connection lost"
+        }
     }
 
     func socket(_ socket: SRTSocket, incomingDataAvailabled data: Data, bytes: Int32) {

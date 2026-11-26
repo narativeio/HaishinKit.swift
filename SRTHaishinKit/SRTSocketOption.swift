@@ -384,21 +384,21 @@ public enum SRTSocketOption: String {
         case .string:
             return String(describing: value).data(using: .utf8)
         case .int:
-            var v: Int32 = 0
-            if let value = value as? Int {
-                v = Int32(value)
+            // Values read from an srt:// URL are strings ("200"): convert them instead of silently sending 0.
+            guard let number = Self.integer(value), var v = Int32(exactly: number) else {
+                return nil
             }
             return .init(Data(bytes: &v, count: MemoryLayout.size(ofValue: v)))
         case .int64:
-            guard var v = value as? Int64 else {
+            guard let number = Self.integer(value), var v = Int64(exactly: number) else {
                 return nil
             }
             return .init(Data(bytes: &v, count: MemoryLayout.size(ofValue: v)))
         case .bool:
-            var v: Int32 = 0
-            if let value = value as? Bool {
-                v = value ? 1 : 0
+            guard let flag = Self.boolean(value) else {
+                return nil
             }
+            var v: Int32 = flag ? 1 : 0
             return .init(Data(bytes: &v, count: MemoryLayout.size(ofValue: v)))
         case .enumeration:
             switch self {
@@ -406,13 +406,48 @@ public enum SRTSocketOption: String {
                 guard let key = value as? String else {
                     return nil
                 }
-                guard var v = valmap?[key] as? SRT_TRANSTYPE else {
+                guard var v = valmap?[key.lowercased()] as? SRT_TRANSTYPE else {
                     return nil
                 }
-                return .init(Data(bytes: &v, count: MemoryLayout.size(ofValue: value)))
+                return .init(Data(bytes: &v, count: MemoryLayout.size(ofValue: v)))
             default:
                 return nil
             }
+        }
+    }
+
+    static func integer(_ value: Any) -> Int64? {
+        switch value {
+        case let v as Int:
+            return Int64(v)
+        case let v as Int32:
+            return Int64(v)
+        case let v as Int64:
+            return v
+        case let v as String:
+            return Int64(v.trimmingCharacters(in: .whitespaces))
+        default:
+            return nil
+        }
+    }
+
+    static func boolean(_ value: Any) -> Bool? {
+        switch value {
+        case let v as Bool:
+            return v
+        case let v as Int:
+            return v != 0
+        case let v as String:
+            switch v.trimmingCharacters(in: .whitespaces).lowercased() {
+            case "1", "true", "yes", "on":
+                return true
+            case "0", "false", "no", "off":
+                return false
+            default:
+                return nil
+            }
+        default:
+            return nil
         }
     }
 
@@ -424,17 +459,22 @@ public enum SRTSocketOption: String {
         return failures
     }
 
+    /// Reads the options of an srt:// URL (`?streamid=…&passphrase=…&latency=…`).
+    /// Keys are case-insensitive, values are percent-decoded, and malformed items (no `=`) are skipped.
+    /// The query is read from the raw URL text so that a non-encoded `#` (BeNarative stream ids `#!::…`) is kept.
     static func getQueryItems(uri: URL) -> [String: String] {
         let url = uri.absoluteString
-        if !url.contains("?") {
+        guard let start = url.firstIndex(of: "?") else {
             return [:]
         }
-        let queryString = url.split(separator: "?")[1]
-        let queries = queryString.split(separator: "&")
         var paramsReturn: [String: String] = [:]
-        for q in queries {
-            let query = q.split(separator: "=", maxSplits: 1)
-            paramsReturn[String(query[0])] = String(query[1])
+        for item in url[url.index(after: start)...].split(separator: "&") {
+            let pair = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pair.count == 2, !pair[0].isEmpty else {
+                continue
+            }
+            let value = String(pair[1])
+            paramsReturn[pair[0].lowercased()] = value.removingPercentEncoding ?? value
         }
         return paramsReturn
     }

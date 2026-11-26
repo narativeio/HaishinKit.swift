@@ -44,6 +44,9 @@ let package = Package(
                     "HaishinKit"
                 ],
                 path: "SRTHaishinKit"
-        )
+        ),
+        .testTarget(name: "SRTHaishinKitTests",
+                    dependencies: ["SRTHaishinKit"],
+                    path: "Tests/SRTHaishinKitTests")
     ]
 )
