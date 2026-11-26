@@ -105,6 +105,9 @@ final class SRTSocket {
             if incomingBuffer.count < windowSizeC {
                 incomingBuffer = .init(count: Int(windowSizeC))
             }
+            // srt_connect is blocking: the socket is connected now. Publish the status right away instead of
+            // waiting for the status loop, so that `SRTConnection.connected` is true when open() returns.
+            status = srt_getsockstate(socket)
         case .listener:
             // only supporting a single connection
             stat = srt_listen(socket, 1)

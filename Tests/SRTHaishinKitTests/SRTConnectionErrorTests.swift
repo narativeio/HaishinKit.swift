@@ -29,3 +29,35 @@ final class SRTConnectionErrorTests: XCTestCase {
         print("SRT error text:", message)
     }
 }
+
+final class SRTLoopbackTests: XCTestCase {
+    private func listener(port: Int, passphrase: String?) -> SRTConnection {
+        let listener = SRTConnection()
+        var url = "srt://0.0.0.0:\(port)?latency=200"
+        if let passphrase { url += "&passphrase=\(passphrase)" }
+        listener.open(URL(string: url), mode: .listener)
+        XCTAssertNil(listener.lastError)
+        return listener
+    }
+
+    func testCallerConnectsWithPassphraseAndStreamId() {
+        let listener = listener(port: 19_001, passphrase: "secret-phrase-42")
+        let caller = SRTConnection()
+        caller.open(URL(string: "srt://127.0.0.1:19001?latency=200&streamid=%23!::cs=external,u=abc&passphrase=secret-phrase-42"))
+        XCTAssertNil(caller.lastError, caller.lastError ?? "")
+        XCTAssertTrue(caller.connected)
+        caller.close()
+        listener.close()
+    }
+
+    func testWrongPassphraseGivesReadableReason() {
+        let listener = listener(port: 19_002, passphrase: "secret-phrase-42")
+        let caller = SRTConnection()
+        caller.open(URL(string: "srt://127.0.0.1:19002?latency=200&passphrase=wrong-phrase-99&conntimeo=1500"))
+        XCTAssertFalse(caller.connected)
+        let message = caller.lastError ?? ""
+        XCTAssertFalse(message.isEmpty)
+        print("SRT wrong passphrase:", message)
+        listener.close()
+    }
+}
