@@ -61,8 +61,11 @@ public class TSWriter: Running {
     private var videoTimestamp: CMTime = .invalid
     private var audioTimestamp: CMTime = .invalid
     private var PCRTimestamp = CMTime.zero
+    /// Nothing is written until every expected media has its configuration, so that the first PMT announces both
+    /// audio and video. The guard used to be inverted: as soon as audio was ready, a PMT with audio only was sent
+    /// and SRT servers probing the stream sometimes concluded it was audio-only.
     private var canWriteFor: Bool {
-        guard expectedMedias.isEmpty else {
+        guard !expectedMedias.isEmpty else {
             return true
         }
         if expectedMedias.contains(.audio) && expectedMedias.contains(.video) {
